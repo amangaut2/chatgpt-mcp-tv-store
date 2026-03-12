@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html>
+<head>
+
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width">
+
+<style>
+
+body{
+font-family:system-ui;
+margin:0;
+background:#f5f7fb;
+}
+
+.widget{
+padding:16px;
+}
+
+.header{
+display:flex;
+justify-content:space-between;
+align-items:center;
+margin-bottom:16px;
+}
+
+#cartCount{
+font-weight:bold;
+color:#2563eb;
+cursor:pointer;
+}
+
+.products{
+display:flex;
+flex-direction:column;
+gap:12px;
+}
+
+.tv-card{
+background:white;
+padding:12px;
+border-radius:10px;
+box-shadow:0 4px 14px rgba(0,0,0,.08);
+}
+
+.tv-image{
+width:100%;
+height:120px;
+object-fit:cover;
+border-radius:8px;
+margin-bottom:8px;
+}
+
+button{
+margin-top:6px;
+width:100%;
+padding:8px;
+border:none;
+background:#2563eb;
+color:white;
+border-radius:6px;
+cursor:pointer;
+}
+
+button:hover{
+background:#1e4fd8;
+}
+
+.cart-item{
+background:white;
+padding:10px;
+border-radius:8px;
+margin-bottom:8px;
+}
+
+.total{
+font-weight:bold;
+margin-top:10px;
+}
+
+.success{
+background:white;
+padding:20px;
+border-radius:10px;
+text-align:center;
+}
+
+</style>
+
+</head>
+
+<body>
+
+<div class="widget">
+
+<div class="header">
+<h3>TV Store</h3>
+<div id="cartCount">Cart(0)</div>
+</div>
+
+<div id="products" class="products"></div>
+
+<div id="cartView" hidden></div>
+
+<div id="successView" hidden></div>
+
+</div>
+
+<script>
+
+let tvs=[]
+let cart=[]
+
+const products=document.getElementById("products")
+const cartView=document.getElementById("cartView")
+const successView=document.getElementById("successView")
+const cartCount=document.getElementById("cartCount")
+
+/*
+RENDER PRODUCTS
+*/
+
+function renderProducts(){
+
+products.innerHTML=""
+
+tvs.forEach(tv=>{
+
+const card=document.createElement("div")
+card.className="tv-card"
+
+card.innerHTML=`
+
+<img src="${tv.image}" class="tv-image">
+
+<b>${tv.name}</b>
+<div>${tv.price}</div>
+
+<button class="add">Add to Cart</button>
+<button class="buy">Buy Now</button>
+
+`
+
+card.querySelector(".add").onclick=()=>{
+
+cart.push(tv)
+updateCart()
+
+}
+
+card.querySelector(".buy").onclick=()=>checkout([tv])
+
+products.appendChild(card)
+
+})
+
+}
+
+/*
+UPDATE CART COUNT
+*/
+
+function updateCart(){
+cartCount.innerText="Cart("+cart.length+")"
+}
+
+/*
+OPEN CART VIEW
+*/
+
+cartCount.onclick=()=>{
+
+products.hidden=true
+cartView.hidden=false
+
+renderCart()
+
+}
+
+/*
+RENDER CART
+*/
+
+function renderCart(){
+
+cartView.innerHTML="<h3>Your Cart</h3>"
+
+let total=0
+
+cart.forEach(item=>{
+
+const price=parseInt(item.price.replace("$",""))
+total+=price
+
+const div=document.createElement("div")
+div.className="cart-item"
+
+div.innerHTML=`${item.name} — ${item.price}`
+
+cartView.appendChild(div)
+
+})
+
+const totalDiv=document.createElement("div")
+totalDiv.className="total"
+totalDiv.innerText="Total: $"+total
+
+cartView.appendChild(totalDiv)
+
+const checkoutBtn=document.createElement("button")
+checkoutBtn.innerText="Checkout Cart"
+
+checkoutBtn.onclick=()=>checkout(cart)
+
+cartView.appendChild(checkoutBtn)
+
+}
+
+/*
+CHECKOUT
+*/
+
+async function checkout(items){
+
+try{
+
+const result=await rpcRequest("tools/call",{
+
+name:"create_order",
+
+arguments:{
+items
+}
+
+})
+
+const orderId=result?.structuredContent?.order?.orderId
+const url=result?.structuredContent?.order?.checkoutUrl
+
+localStorage.setItem("orderId",orderId)
+
+if(window.openai?.openExternal){
+
+await window.openai.openExternal({href:url})
+
+}else{
+
+window.open(url)
+
+}
+
+}catch(err){
+
+console.error("Checkout error",err)
+
+}
+
+}
+
+/*
+CHECK ORDER STATUS
+*/
+
+async function checkOrder(){
+
+const orderId=localStorage.getItem("orderId")
+
+if(!orderId)return
+
+try{
+
+const res=await fetch(
+"https://matter-audry-overartificial.ngrok-free.dev/order-status?orderId="+orderId
+)
+
+const order=await res.json()
+
+if(order?.status==="PAID"){
+
+products.hidden=true
+cartView.hidden=true
+successView.hidden=false
+
+successView.innerHTML=`
+
+<div class="success">
+
+<h2>Order Confirmed 🎉</h2>
+
+<p>Order ID: ${order.id}</p>
+
+</div>
+
+`
+
+cart=[]
+updateCart()
+
+localStorage.removeItem("orderId")
+
+}
+
+}catch(e){
+
+console.log("Polling error")
+
+}
+
+}
+
+/*
+UPDATE FROM MCP
+*/
+
+function updateFromResponse(res){
+
+if(res?.structuredContent?.tvs){
+
+tvs=res.structuredContent.tvs
+renderProducts()
+
+}
+
+}
+
+/*
+RPC SYSTEM
+*/
+
+let rpcId=0
+const pending=new Map()
+
+function rpcRequest(method,params){
+
+return new Promise(resolve=>{
+
+const id=++rpcId
+
+pending.set(id,{resolve})
+
+window.parent.postMessage({
+jsonrpc:"2.0",
+id,
+method,
+params
+},"*")
+
+})
+
+}
+
+window.addEventListener("message",(event)=>{
+
+if(event.source!==window.parent)return
+
+const msg=event.data
+
+if(msg.id){
+
+const req=pending.get(msg.id)
+
+if(!req)return
+
+pending.delete(msg.id)
+
+req.resolve(msg.result)
+
+}
+
+if(msg.method==="ui/notifications/tool-result"){
+
+updateFromResponse(msg.params)
+
+}
+
+})
+
+/*
+INIT
+*/
+
+async function init(){
+
+await rpcRequest("ui/initialize",{
+
+appInfo:{name:"tv-widget",version:"1.0"},
+
+protocolVersion:"2026-01-26",
+
+appCapabilities:{}
+
+})
+
+window.parent.postMessage({
+
+jsonrpc:"2.0",
+method:"ui/notifications/initialized",
+params:{}
+
+},"*")
+
+rpcRequest("tools/call",{
+name:"recommend_tvs",
+arguments:{}
+})
+
+setInterval(checkOrder,2000)
+
+}
+
+init()
+
+</script>
+
+</body>
+</html>
